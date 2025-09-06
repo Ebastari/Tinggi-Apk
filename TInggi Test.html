@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Pengukur Tinggi Tanaman (Kalibrasi Tongkat)</title>
+  <style>
+    body {
+      margin: 0;
+      background: #222;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      font-family: Arial, sans-serif;
+      color: white;
+      overflow: hidden;
+    }
+    .container {
+      position: relative;
+      width: 90vw;
+      max-width: 400px; /* Lebar maksimal container */
+      aspect-ratio: 9/16; /* Rasio aspek potret */
+      background: #333;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 0 20px rgba(0,0,0,0.6);
+      display: flex;
+      flex-direction: column;
+    }
+    video, img#uploadedImage { /* Tambahkan style untuk gambar yang diunggah */
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1); /* Mirror video, biarkan gambar normal */
+      display: block;
+      /* Tambahkan transisi untuk perubahan display */
+      transition: opacity 0.3s ease-in-out;
+    }
+    img#uploadedImage {
+        transform: none; /* Jangan mirror gambar yang diunggah */
+        display: none; /* Sembunyikan secara default */
+    }
+    .line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: red;
+      cursor: ns-resize;
+      z-index: 10;
+      display: none; /* Sembunyikan garis secara default, muncul saat mode aktif */
+    }
+    .line.active {
+        display: block;
+    }
+    .line.stick-mode {
+        background: yellow; /* Garis kuning untuk mode tongkat */
+    }
+    .line.plant-mode {
+        background: limegreen; /* Garis hijau untuk mode tanaman */
+    }
+
+    .scale {
+      display: none;
+    }
+    .result {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: #ffc107;
+      color: #000;
+      font-size: 22px;
+      font-weight: bold;
+      text-align: center;
+      padding: 10px;
+      z-index: 15;
+    }
+    .controls {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(0,0,0,0.6);
+      padding: 10px;
+      border-radius: 8px;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-end; /* Ratakan kanan */
+    }
+    .controls label {
+        font-size: 14px;
+        margin-bottom: 2px;
+        text-align: right;
+    }
+    .controls input[type="number"] {
+        width: 80px;
+        padding: 5px;
+        border-radius: 4px;
+        border: 1px solid #ccc;
+        background: #fff;
+        color: #333;
+        text-align: right;
+    }
+    .controls button {
+        padding: 8px 12px;
+        border: none;
+        border-radius: 5px;
+        background: #007bff;
+        color: white;
+        cursor: pointer;
+        font-size: 14px;
+        transition: background 0.2s ease;
+        width: 100%; /* Agar tombol selebar container controls */
+    }
+    .controls button:hover {
+        background: #0056b3;
+    }
+    .controls button:disabled {
+        background: #555;
+        cursor: not-allowed;
+    }
+    .info {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        background: rgba(0,0,0,0.6);
+        padding: 8px;
+        border-radius: 8px;
+        font-size: 12px;
+        z-index: 15;
+        max-width: 150px;
+    }
+    .upload-section {
+        margin-top: 10px;
+        border-top: 1px solid rgba(255,255,255,0.3);
+        padding-top: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+    }
+    .upload-section input[type="file"] {
+        display: none; /* Sembunyikan input file asli */
+    }
+    .upload-section .custom-file-upload {
+        border: 1px solid #ccc;
+        display: inline-block;
+        padding: 6px 12px;
+        cursor: pointer;
+        background-color: #6c757d;
+        color: white;
+        border-radius: 5px;
+        text-align: center;
+    }
+    .upload-section .custom-file-upload:hover {
+        background-color: #5a6268;
+    }
+    .upload-section span {
+        font-size: 10px;
+        text-align: right;
+        opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <video id="video" autoplay playsinline></video>
+    <img id="uploadedImage" alt="Gambar yang diunggah" />
+
+    <div class="line" id="line1"></div>
+    <div class="line" id="line2"></div>
+    <div class="scale" id="scale"></div>
+
+    <div class="controls">
+        <label for="stickHeightCm">Tinggi Patokan Tongkat (cm):</label>
+        <input type="number" id="stickHeightCm" value="100" min="10" max="300">
+
+        <button id="setStickButton">Atur Patokan Tongkat</button>
+        <button id="measurePlantButton" disabled>Ukur Tinggi Tanaman</button>
+        <button id="resetButton">Reset</button>
+
+        <div class="upload-section">
+            <input type="file" id="imageUpload" accept="image/*">
+            <label for="imageUpload" class="custom-file-upload">
+                Unggah Foto untuk Testing
+            </label>
+            <span id="uploadedFileName"></span>
+        </div>
+    </div>
+
+    <div class="info" id="info">
+        Silakan muat gambar.
+    </div>
+
+    <div class="result" id="result">Tinggi Tanaman: --</div>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const uploadedImage = document.getElementById('uploadedImage');
+    const result = document.getElementById('result');
+    const line1 = document.getElementById('line1');
+    const line2 = document.getElementById('line2');
+    const stickHeightCmInput = document.getElementById('stickHeightCm');
+    const infoText = document.getElementById('info');
+    const setStickButton = document.getElementById('setStickButton');
+    const measurePlantButton = document.getElementById('measurePlantButton');
+    const resetButton = document.getElementById('resetButton');
+    const imageUpload = document.getElementById('imageUpload');
+    const uploadedFileName = document.getElementById('uploadedFileName');
+
+    let dragging = null;
+    let containerRect;
+    let currentMode = 'idle'; // 'idle', 'measureStick', 'measurePlant'
+    let stickPoints = { p1: null, p2: null }; // { p1: {x, y}, p2: {x, y} }
+    let plantPoints = { p1: null, p2: null };
+    let pixelsPerCm = 0; // Hasil kalibrasi
+
+    // Aktifkan kamera
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }) // Coba kamera belakang
+      .then(stream => {
+        video.srcObject = stream;
+        video.play();
+      })
+      .catch(err => {
+        console.error("Gagal mengakses kamera: ", err);
+        infoText.textContent = "Gagal mengakses kamera. Pastikan Anda memberikan izin.";
+      });
+
+    // Fungsi untuk mengupdate posisi garis
+    function updateLinePosition(line, yPos) {
+        if (yPos < 0) yPos = 0;
+        if (yPos > containerRect.height) yPos = containerRect.height;
+        line.style.top = yPos + "px";
+    }
+
+    // Fungsi untuk mendapatkan posisi Y garis dalam piksel relatif terhadap video
+    function getLineY(line) {
+      return line.offsetTop;
+    }
+
+    function calculateHeight() {
+        if (currentMode === 'measureStick' && stickPoints.p1 && stickPoints.p2) {
+            const stickHeightPx = Math.abs(stickPoints.p1.y - stickPoints.p2.y);
+            const actualStickHeightCm = parseFloat(stickHeightCmInput.value);
+
+            if (stickHeightPx > 0 && actualStickHeightCm > 0) {
+                pixelsPerCm = stickHeightPx / actualStickHeightCm;
+                infoText.textContent = `Kalibrasi: ${pixelsPerCm.toFixed(2)} px/cm. Siap ukur tanaman.`;
+                measurePlantButton.disabled = false;
+                result.textContent = "Tinggi Patokan: " + actualStickHeightCm + " cm";
+
+                // Visualisasikan kalibrasi
+                line1.classList.add('stick-mode');
+                line2.classList.add('stick-mode');
+                line1.classList.remove('plant-mode');
+                line2.classList.remove('plant-mode');
+            } else {
+                infoText.textContent = "Klik ujung bawah dan atas tongkat patokan.";
+                measurePlantButton.disabled = true;
+            }
+        } else if (currentMode === 'measurePlant' && plantPoints.p1 && plantPoints.p2 && pixelsPerCm > 0) {
+            const plantHeightPx = Math.abs(plantPoints.p1.y - plantPoints.p2.y);
+            const plantHeightCm = plantHeightPx / pixelsPerCm;
+            result.textContent = "Tinggi Tanaman: " + plantHeightCm.toFixed(2) + " cm";
+            infoText.textContent = "Tinggi tanaman terukur.";
+
+            // Visualisasikan pengukuran tanaman
+            line1.classList.add('plant-mode');
+            line2.classList.add('plant-mode');
+            line1.classList.remove('stick-mode');
+            line2.classList.remove('stick-mode');
+        } else {
+            result.textContent = "Tinggi Tanaman: --";
+        }
+    }
+
+    function resetMeasurement() {
+        currentMode = 'idle';
+        stickPoints = { p1: null, p2: null };
+        plantPoints = { p1: null, p2: null };
+        pixelsPerCm = 0;
+        infoText.textContent = "Silakan atur patokan tongkat.";
+        result.textContent = "Tinggi Tanaman: --";
+        setStickButton.disabled = false;
+        measurePlantButton.disabled = true;
+        line1.classList.remove('active', 'stick-mode', 'plant-mode');
+        line2.classList.remove('active', 'stick-mode', 'plant-mode');
+        line1.style.top = '50%';
+        line2.style.top = '50%';
+
+        // Pastikan video aktif jika ada gambar yang diunggah sebelumnya
+        if (uploadedImage.style.display === 'block') {
+            uploadedImage.style.display = 'none';
+            video.style.display = 'block';
+            uploadedFileName.textContent = '';
+        }
+        calculateHeight(); // Panggil untuk memperbarui tampilan
+    }
+
+    // --- Event Handlers ---
+    setStickButton.addEventListener('click', () => {
+        if (!containerRect) {
+            infoText.textContent = "Mohon tunggu kamera siap.";
+            return;
+        }
+        currentMode = 'measureStick';
+        stickPoints = { p1: null, p2: null };
+        infoText.textContent = "Klik ujung bawah tongkat, lalu ujung atas tongkat.";
+        result.textContent = "Mengkalibrasi...";
+        line1.classList.add('active', 'stick-mode');
+        line2.classList.add('active', 'stick-mode');
+        line1.classList.remove('plant-mode');
+        line2.classList.remove('plant-mode');
+        setStickButton.disabled = true;
+        measurePlantButton.disabled = true; // Akan diaktifkan setelah kalibrasi selesai
+    });
+
+    measurePlantButton.addEventListener('click', () => {
+        if (pixelsPerCm === 0) {
+            infoText.textContent = "Harap atur patokan tongkat terlebih dahulu.";
+            return;
+        }
+        currentMode = 'measurePlant';
+        plantPoints = { p1: null, p2: null };
+        infoText.textContent = "Klik ujung bawah tanaman, lalu pucuk tanaman.";
+        result.textContent = "Mengukur tanaman...";
+        line1.classList.add('active', 'plant-mode');
+        line2.classList.add('active', 'plant-mode');
+        line1.classList.remove('stick-mode');
+        line2.classList.remove('stick-mode');
+        setStickButton.disabled = true; // Jangan bisa mengubah mode kalibrasi saat mengukur tanaman
+        measurePlantButton.disabled = true; // Akan diaktifkan lagi jika mau mengukur tanaman lain
+    });
+
+    resetButton.addEventListener('click', resetMeasurement);
+
+    line1.addEventListener('mousedown', (e) => {
+      if (currentMode === 'idle') return;
+      dragging = line1;
+      containerRect = (video.style.display === 'block' ? video : uploadedImage).getBoundingClientRect();
+      dragging.startY = e.clientY;
+      dragging.startTop = parseInt(dragging.style.top, 10) || 0;
+      e.preventDefault();
+    });
+    line2.addEventListener('mousedown', (e) => {
+        if (currentMode === 'idle') return;
+        dragging = line2;
+        containerRect = (video.style.display === 'block' ? video : uploadedImage).getBoundingClientRect();
+        dragging.startY = e.clientY;
+        dragging.startTop = parseInt(dragging.style.top, 10) || 0;
+        e.preventDefault();
+    });
+
+    line1.addEventListener('touchstart', (e) => {
+        if (currentMode === 'idle') return;
+        dragging = line1;
+        containerRect = (video.style.display === 'block' ? video : uploadedImage).getBoundingClientRect();
+        dragging.startY = e.touches[0].clientY;
+        dragging.startTop = parseInt(dragging.style.top, 10) || 0;
+        e.preventDefault();
+    });
+    line2.addEventListener('touchstart', (e) => {
+        if (currentMode === 'idle') return;
+        dragging = line2;
+        containerRect = (video.style.display === 'block' ? video : uploadedImage).getBoundingClientRect();
+        dragging.startY = e.touches[0].clientY;
+        dragging.startTop = parseInt(dragging.style.top, 10) || 0;
+        e.preventDefault();
+    });
+
+
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const deltaY = e.clientY - dragging.startY;
+      let newY = dragging.startTop + deltaY;
+
+      updateLinePosition(dragging, newY);
+
+      // Simpan titik ke array yang sesuai
+      const currentElement = (video.style.display === 'block' ? video : uploadedImage);
+      const targetRect = currentElement.getBoundingClientRect();
+      const clickY = newY; // Karena garis sudah diatur ke newY
+
+      if (currentMode === 'measureStick') {
+          if (dragging === line1) stickPoints.p1 = { x: targetRect.width / 2, y: clickY };
+          if (dragging === line2) stickPoints.p2 = { x: targetRect.width / 2, y: clickY };
+      } else if (currentMode === 'measurePlant') {
+          if (dragging === line1) plantPoints.p1 = { x: targetRect.width / 2, y: clickY };
+          if (dragging === line2) plantPoints.p2 = { x: targetRect.width / 2, y: clickY };
+      }
+      calculateHeight();
+    });
+
+    window.addEventListener('touchmove', (e) => {
+      if (!dragging || !e.touches[0]) return;
+      const deltaY = e.touches[0].clientY - dragging.startY;
+      let newY = dragging.startTop + deltaY;
+
+      updateLinePosition(dragging, newY);
+
+      // Simpan titik ke array yang sesuai
+      const currentElement = (video.style.display === 'block' ? video : uploadedImage);
+      const targetRect = currentElement.getBoundingClientRect();
+      const clickY = newY;
+
+      if (currentMode === 'measureStick') {
+          if (dragging === line1) stickPoints.p1 = { x: targetRect.width / 2, y: clickY };
+          if (dragging === line2) stickPoints.p2 = { x: targetRect.width / 2, y: clickY };
+      } else if (currentMode === 'measurePlant') {
+          if (dragging === line1) plantPoints.p1 = { x: targetRect.width / 2, y: clickY };
+          if (dragging === line2) plantPoints.p2 = { x: targetRect.width / 2, y: clickY };
+      }
+      calculateHeight();
+    });
+
+
+    // Event listener untuk mengakhiri drag
+    window.addEventListener('mouseup', () => { dragging = null; });
+    window.addEventListener('touchend', () => { dragging = null; });
+    window.addEventListener('touchcancel', () => { dragging = null; });
+
+    // Event listener untuk klik pada area video/gambar
+    function handleImageClick(e) {
+        if (currentMode === 'idle') return;
+
+        const targetElement = (video.style.display === 'block' ? video : uploadedImage);
+        const targetRect = targetElement.getBoundingClientRect();
+        const clickY = e.clientY - targetRect.top; // Posisi Y relatif terhadap elemen
+
+        if (currentMode === 'measureStick') {
+            if (!stickPoints.p1) {
+                stickPoints.p1 = { x: targetRect.width / 2, y: clickY };
+                updateLinePosition(line1, clickY);
+                infoText.textContent = "Klik ujung atas tongkat patokan.";
+            } else if (!stickPoints.p2) {
+                stickPoints.p2 = { x: targetRect.width / 2, y: clickY };
+                updateLinePosition(line2, clickY);
+                infoText.textContent = "Tongkat patokan telah diatur.";
+                calculateHeight(); // Hitung pixelsPerCm
+                currentMode = 'idle'; // Selesai mode kalibrasi
+                setStickButton.disabled = false; // Boleh kalibrasi ulang
+                measurePlantButton.disabled = false; // Aktifkan tombol ukur tanaman
+            }
+        } else if (currentMode === 'measurePlant') {
+            if (!plantPoints.p1) {
+                plantPoints.p1 = { x: targetRect.width / 2, y: clickY };
+                updateLinePosition(line1, clickY);
+                infoText.textContent = "Klik pucuk tanaman.";
+            } else if (!plantPoints.p2) {
+                plantPoints.p2 = { x: targetRect.width / 2, y: clickY };
+                updateLinePosition(line2, clickY);
+                infoText.textContent = "Pengukuran tanaman selesai.";
+                calculateHeight(); // Hitung tinggi tanaman
+                currentMode = 'idle'; // Selesai mode pengukuran
+                setStickButton.disabled = false; // Boleh kalibrasi ulang
+                measurePlantButton.disabled = false; // Boleh ukur tanaman lain
+            }
+        }
+    }
+    video.addEventListener('click', handleImageClick);
+    uploadedImage.addEventListener('click', handleImageClick);
+
+
+    // --- Upload Foto ---
+    imageUpload.addEventListener('change', (event) => {
+        const file = event.target.files[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                video.style.display = 'none'; // Sembunyikan video
+                uploadedImage.src = e.target.result;
+                uploadedImage.style.display = 'block'; // Tampilkan gambar yang diunggah
+                uploadedImage.onload = () => {
+                    containerRect = uploadedImage.getBoundingClientRect();
+                    resetMeasurement(); // Reset pengukuran dan garis
+                    infoText.textContent = `Gambar '${file.name}' dimuat. Atur patokan tongkat.`;
+                    uploadedFileName.textContent = file.name;
+                };
+            };
+            reader.readAsDataURL(file);
+        } else {
+            uploadedFileName.textContent = '';
+        }
+    });
+
+
+    // Inisialisasi setelah video metadata dimuat atau gambar diunggah
+    video.addEventListener('loadedmetadata', () => {
+      containerRect = video.getBoundingClientRect();
+      resetMeasurement(); // Set status awal dan posisi garis
+    });
+
+    // Perbarui perhitungan saat ukuran jendela berubah
+    window.addEventListener('resize', () => {
+      const activeElement = (video.style.display === 'block' ? video : uploadedImage);
+      if (activeElement) {
+        containerRect = activeElement.getBoundingClientRect();
+        // Mempertahankan posisi relatif garis
+        const p1Ratio = parseFloat(line1.style.top) / (line1.parentNode.clientHeight || 1);
+        const p2Ratio = parseFloat(line2.style.top) / (line2.parentNode.clientHeight || 1);
+
+        if (!isNaN(p1Ratio)) updateLinePosition(line1, containerRect.height * p1Ratio);
+        if (!isNaN(p2Ratio)) updateLinePosition(line2, containerRect.height * p2Ratio);
+
+        calculateHeight(); // Recalculate if needed
+      }
+    });
+
+    // Panggil resetMeasurement di awal untuk memastikan state yang benar
+    resetMeasurement();
+  </script>
+</body>
+</html>
